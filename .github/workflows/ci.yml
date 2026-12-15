@@ -92,6 +92,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Explicit toolchain: runner images vary in whether rustfmt/clippy
+      # are preinstalled, so never rely on the image defaults.
+      - name: Install toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: [rustfmt, clippy]
+
       # Diagnostics: step output is reported as chunked ::error annotations
       # (readable via the check-run annotations API).
       - name: cargo fmt --check
