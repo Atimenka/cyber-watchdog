@@ -2,13 +2,13 @@
 set -e
 
 # ═══════════════════════════════════════════════════════════════
-# CYBER-WATCHDOG α0.0.2 — Super-Early Kernel Health Monitor
+# CYBER-WATCHDOG α0.0.3 — Super-Early Kernel Health Monitor
 # Starts at: initramfs → initrd.target → sysinit.target
 # Before: basic.target, sockets.target, multi-user.target
 # ═══════════════════════════════════════════════════════════════
 
 R='\033[0;31m' G='\033[0;32m' C='\033[0;36m' Y='\033[0;33m'
-B='\033[1m' N='\033[0m' M='\033[0;35m'
+B='\033[1m' N='\033[0m'
 
 inf() { echo -e "${C}[INFO]${N}  $*"; }
 ok()  { echo -e "${G}[ OK ]${N}  $*"; }
@@ -17,15 +17,16 @@ wrn() { echo -e "${Y}[WARN]${N}  $*"; }
 
 [ "$(id -u)" -ne 0 ] && { err "Run as root: sudo bash $0"; exit 1; }
 
-cat <<BANNER
+echo -e "$(cat <<BANNER
 
 ${B}${G}╔══════════════════════════════════════════════════════════╗
-║  CYBER-WATCHDOG α0.0.2 — Super-Early Kernel Monitor     ║
+║  CYBER-WATCHDOG α0.0.3 — Super-Early Kernel Monitor     ║
 ║  Boot chain: initramfs→initrd→sysinit→basic→sockets     ║
 ║  Status: ALPHA — In Development                          ║
 ╚══════════════════════════════════════════════════════════╝${N}
 
 BANNER
+)"
 
 # ── Paths ──
 PREFIX="/opt/cyber-watchdog"
@@ -39,7 +40,6 @@ APIDIR="$PREFIX/api"
 DATADIR="$PREFIX/data"
 HOOKDIR="$PREFIX/hooks"
 SBIN="/usr/local/sbin/cyber-watchdog"
-PIDFILE="/var/run/cyber-watchdog.pid"
 PANICDIR="$PREFIX/panic-logs"
 
 # ── Create directory tree ──
@@ -84,7 +84,7 @@ install_deps
 inf "Creating plugin API..."
 cat > "$APIDIR/plugin_api.h" << 'APIHDR'
 /*
- * Cyber-Watchdog Plugin API v1 — α0.0.2
+ * Cyber-Watchdog Plugin API v1 — α0.0.3
  * Lifecycle: init() → on_tick() → on_alert() → cleanup()
  */
 #ifndef CW_PLUGIN_API_H
@@ -239,14 +239,14 @@ mkdir -p "$LANGDIR/rust/src"
 cat > "$LANGDIR/rust/Cargo.toml" << 'RTOML'
 [package]
 name = "cw-netup"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 RTOML
 cat > "$LANGDIR/rust/src/main.rs" << 'RUSTMAIN'
-//! CW Network Raiser α0.0.2 — IN DEVELOPMENT
+//! CW Network Raiser α0.0.3 — IN DEVELOPMENT
 use std::process::Command;
 fn main() {
-    println!("[CW-NET] α0.0.2 — stub");
+    println!("[CW-NET] α0.0.3 — stub");
     let _ = Command::new("ip").args(["link","set","eth0","up"]).status();
     let _ = Command::new("dhclient").args(["-1","-q","eth0"]).status();
     let ok = Command::new("ping").args(["-c1","-W3","8.8.8.8"]).status()
@@ -297,7 +297,7 @@ mkdir -p "$WORKDIR" && cd "$WORKDIR"
 inf "Creating CMakeLists.txt..."
 cat > CMakeLists.txt << 'CMAKEOF'
 cmake_minimum_required(VERSION 3.10)
-project(cyber-watchdog VERSION 0.0.2 LANGUAGES CXX)
+project(cyber-watchdog VERSION 0.0.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(CURL REQUIRED)
@@ -313,7 +313,7 @@ inf "Creating main.cpp..."
 cat > main.cpp << 'CPPEOF'
 /*
  * ═══════════════════════════════════════════════════════════════
- *  CYBER-WATCHDOG α0.0.2 — Super-Early Kernel Health Monitor
+ *  CYBER-WATCHDOG α0.0.3 — Super-Early Kernel Health Monitor
  *
  *  BOOT CHAIN (all methods combined):
  *  ┌─────────────────────────────────────────────────────┐
@@ -422,7 +422,7 @@ static void init_colors(){
 static int sev_cp(int s){ return (s>=S_CRT)?CP_RED:(s>=S_WRN)?CP_YEL:CP_DIM; }
 
 namespace C {
-    constexpr auto VER="α0.0.2", SBIN="/usr/local/sbin/cyber-watchdog";
+    constexpr auto VER="α0.0.3", SBIN="/usr/local/sbin/cyber-watchdog";
     constexpr auto LOGDIR="/var/log/cyber-watchdog";
     constexpr auto LOGF="/var/log/cyber-watchdog/watchdog.log";
     constexpr auto PIDF="/var/run/cyber-watchdog.pid";
@@ -955,7 +955,7 @@ public:
         std::thread([this,text]{
             auto r=call("Linux kernel diagnostic expert. Analyze, severity 1-10, "
                 "root cause, bash fix (prefix FIX_CMD:).\n"
-                "STATUS: AI ENGINE IN DEVELOPMENT (α0.0.2)\n```\n"+text+"\n```");
+                "STATUS: AI ENGINE IN DEVELOPMENT (α0.0.3)\n```\n"+text+"\n```");
             std::lock_guard<std::mutex> lk(mtx);
             if(r){resp=*r;err.clear();fix.clear();
                 std::istringstream iss(resp);std::string line;bool ib=false;
@@ -1095,7 +1095,7 @@ private:
         if(FS::ex(C::CONF)){msg("Config exists.");return;}
         FS::mkd("/etc/cyber-watchdog");
         std::ofstream f(C::CONF);
-        f<<"# Cyber-Watchdog Config α0.0.2\n"
+        f<<"# Cyber-Watchdog Config α0.0.3\n"
          <<"poll_interval=5\nreport_interval=3600\n"
          <<"memory_warn=85\nmemory_crit=95\n"
          <<"load_warn=2.0\nload_crit=5.0\n"
@@ -1114,7 +1114,7 @@ private:
         std::ofstream f("/etc/systemd/system/cyber-watchdog.service");
         if(!f){msg("FAIL write");return false;}
         f<<"[Unit]\n"
-         <<"Description=Cyber-Watchdog α0.0.2 — Kernel Health Monitor\n"
+         <<"Description=Cyber-Watchdog α0.0.3 — Kernel Health Monitor\n"
          <<"DefaultDependencies=no\n"
          <<"After=sysinit.target\n"
          <<"Before=basic.target\n"
@@ -1491,7 +1491,7 @@ private:
     void t_ai(int y,int h,int w){
         attron(COLOR_PAIR(CP_CYN)|A_BOLD);mvprintw(y,1,"AI DIAGNOSTIC [A]analyze | STATUS: IN DEVELOPMENT");
         attroff(COLOR_PAIR(CP_CYN)|A_BOLD);y+=2;
-        attron(COLOR_PAIR(CP_YEL)|A_BOLD);mvprintw(y,3,"⚠ AI Engine α0.0.2 — development");attroff(COLOR_PAIR(CP_YEL)|A_BOLD);y++;
+        attron(COLOR_PAIR(CP_YEL)|A_BOLD);mvprintw(y,3,"⚠ AI Engine α0.0.3 — development");attroff(COLOR_PAIR(CP_YEL)|A_BOLD);y++;
         attron(COLOR_PAIR(CP_DIM));mvprintw(y,3,"Planned: self-healing, learning, auto-fix");attroff(COLOR_PAIR(CP_DIM));y+=2;
 
         if(ai_.busy.load()){auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1819,14 +1819,20 @@ ok "Binary → $SBIN"
 
 # ── Build optional modules ──
 inf "Building panic logger..."
-cd "$LANGDIR/c" && make -s 2>/dev/null && {
+cd "$LANGDIR/c" && make -s 2>/dev/null
+if [ -f panic_logger ]; then
     cp -f panic_logger "$BINDIR/"; ok "panic_logger → $BINDIR/";
-} || wrn "panic_logger skipped"
+else
+    wrn "panic_logger skipped"
+fi
 
 inf "Building ASM heartbeat..."
-cd "$LANGDIR/asm" && make -s 2>/dev/null && {
+cd "$LANGDIR/asm" && make -s 2>/dev/null
+if [ -f heartbeat ]; then
     cp -f heartbeat "$BINDIR/"; ok "heartbeat → $BINDIR/";
-} || wrn "ASM heartbeat skipped (nasm N/A)"
+else
+    wrn "ASM heartbeat skipped (nasm N/A)"
+fi
 
 cd /tmp
 
@@ -1835,10 +1841,10 @@ cd /tmp
 
 ln -sf "$SBIN" /usr/local/bin/cyber-watchdog 2>/dev/null || true
 
-cat <<DONE
+echo -e "$(cat <<DONE
 
 ${B}${G}╔══════════════════════════════════════════════════════════════╗
-║  ✓ Cyber-Watchdog α0.0.2 Installed!                         ║
+║  ✓ Cyber-Watchdog α0.0.3 Installed!                         ║
 ║                                                              ║
 ║  BOOT CHAIN (all layers active):                             ║
 ║                                                              ║
@@ -1871,6 +1877,7 @@ ${B}${G}╔═══════════════════════
   ${C}Keys: 1-9 tabs  S scan  A ai  N net  P panic  F filter  Q quit${N}
 
 DONE
+)"
 
 rm -rf "$WORKDIR"
 ok "Done!"

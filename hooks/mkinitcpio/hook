@@ -1,2 +1,3 @@
 #!/usr/bin/ash
+# shellcheck shell=dash
 run_hook() { /usr/local/sbin/cyber-watchdog --daemon & }

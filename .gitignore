@@ -1,0 +1,19 @@
+# Build artifacts
+build/
+out/
+dist/
+*.o
+*.a
+*.so
+*.obj
+
+# lang module build outputs
+lang/c/panic_logger
+lang/asm/heartbeat
+
+# Rust
+target/
+
+# Logs / runtime
+*.log
+*.old

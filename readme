@@ -25,8 +25,8 @@ The Cyber-Watchdog daemon establishes a primary observation layer before the cor
 The framework requires local compilation to calibrate the engine against the host's specific CPU instruction sets (AVX-512, AMX, etc.) for maximum performance.
 bash
 
-chmod +x install.sh
-sudo ./install.sh
+chmod +x installer.sh
+sudo ./installer.sh
 
 Use code with caution.
 2. Interaction

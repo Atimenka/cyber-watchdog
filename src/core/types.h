@@ -13,7 +13,7 @@ inline const char* stag(int s) {
 }
 
 namespace C {
-    constexpr auto VER = "a0.0.2";
+    constexpr auto VER = "a0.0.3";
     constexpr auto SBIN = "/usr/local/sbin/cyber-watchdog";
     constexpr auto LOGDIR = "/var/log/cyber-watchdog";
     constexpr auto LOGF = "/var/log/cyber-watchdog/watchdog.log";

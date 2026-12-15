@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake libncurses-dev libcurl4-openssl-dev nasm
+
+      - name: Configure (CMake)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Smoke test (help / report)
+        run: |
+          ./build/cyber-watchdog --help
+          ./build/cyber-watchdog -r
+
+      - name: Run test suite
+        run: bash tests/test_basic.sh
+
+      - name: Build example plugin
+        run: |
+          mkdir -p /tmp/cw-plugin-test
+          gcc -shared -fPIC -O2 -Wall -Wextra \
+            -o /tmp/cw-plugin-test/cpu-alert.so \
+            plugins/available/example_cpu_alert.c -Iplugins/api
+
+      - name: Build language modules (C / ASM / Rust)
+        run: |
+          make -C lang/c
+          make -C lang/asm
+          cargo build --release --manifest-path lang/rust/Cargo.toml
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyber-watchdog
+          path: build/cyber-watchdog
+
+  installer-sync:
+    name: Installer source sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract embedded main.cpp from installer.sh
+        run: |
+          sed -n "/^cat > main.cpp << 'CPPEOF'\$/,/^CPPEOF\$/p" installer.sh \
+            | sed '1d;$d' > /tmp/embedded-main.cpp
+          wc -l /tmp/embedded-main.cpp
+
+      - name: Diff embedded source against src/main.cpp
+        run: |
+          if diff -u src/main.cpp /tmp/embedded-main.cpp; then
+            echo "::notice::installer.sh embedded source is in sync with src/main.cpp"
+          else
+            echo "::error::The main.cpp embedded in installer.sh diverged from src/main.cpp — keep them in sync"
+            exit 1
+          fi
+
+  lint:
+    name: Shell lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Syntax check all shell scripts (bash -n)
+        run: |
+          git ls-files '*.sh' -z | xargs -0 -I{} bash -n "{}"
+          bash -n hooks/initramfs-tools/hook
+          bash -n hooks/initramfs-tools/script
+          bash -n hooks/mkinitcpio/hook
+          bash -n hooks/mkinitcpio/install
+
+      - name: ShellCheck
+        run: |
+          sudo apt-get install -y shellcheck
+          shellcheck -S warning \
+            installer.sh \
+            scripts/plugin-mgr.sh \
+            tests/test_basic.sh \
+            hooks/dracut/module-setup.sh \
+            hooks/dracut/start-watchdog.sh \
+            hooks/initramfs-tools/hook \
+            hooks/initramfs-tools/script \
+            hooks/mkinitcpio/hook \
+            hooks/mkinitcpio/install
+
+  installer-e2e:
+    name: Installer E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run full installer as root
+        run: sudo bash installer.sh
+
+      - name: Verify installed binary
+        run: |
+          /usr/local/sbin/cyber-watchdog --status
+          /usr/local/sbin/cyber-watchdog -r
+
+      - name: Verify installed layers
+        run: |
+          test -x /usr/local/sbin/cyber-watchdog
+          test -x /usr/local/bin/cw-plugin-mgr
+          test -f /etc/systemd/system/cyber-watchdog.service
+          test -f /etc/systemd/system/cyber-watchdog-initrd.service
+          test -f /etc/cyber-watchdog/watchdog.conf
+          test -f /opt/cyber-watchdog/api/plugin_api.h
+          test -d /opt/cyber-watchdog/plugins/available
