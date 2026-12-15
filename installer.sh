@@ -2384,9 +2384,13 @@ fi
 
 inf "Building Rust module..."
 if command -v cargo >/dev/null 2>&1; then
-    (cd "$LANGDIR/rust" && cargo build --release --quiet 2>/dev/null) && {
-        cp -f target/release/cw-netup "$BINDIR/"; ok "cw-netup → $BINDIR/";
-    } || wrn "cw-netup build failed (cargo present)"
+    (cd "$LANGDIR/rust" && cargo build --release --quiet 2>/dev/null)
+    if [ -f "$LANGDIR/rust/target/release/cw-netup" ]; then
+        cp -f "$LANGDIR/rust/target/release/cw-netup" "$BINDIR/"
+        ok "cw-netup → $BINDIR/"
+    else
+        wrn "cw-netup build failed (cargo present)"
+    fi
 else
     wrn "cw-netup skipped (cargo N/A)"
 fi

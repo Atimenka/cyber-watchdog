@@ -92,11 +92,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Runner images vary in whether rustfmt/clippy are preinstalled,
-      # so install the components explicitly (no third-party action refs).
-      - name: Ensure rustfmt and clippy
+      # Pin the exact toolchain: runner images rotate and the default
+      # rustc version (and rustfmt heuristics) can change with them.
+      - name: Install pinned toolchain (1.100.1)
         run: |
-          rustup component add rustfmt clippy
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.1
           echo "::notice title=toolchain::$(rustc --version)"
           rustc --version
           cargo --version
