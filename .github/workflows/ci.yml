@@ -47,11 +47,10 @@ jobs:
             -o /tmp/cw-plugin-test/cpu-alert.so \
             plugins/available/example_cpu_alert.c -Iplugins/api
 
-      - name: Build language modules (C / ASM / Rust)
+      - name: Build language modules (C / ASM)
         run: |
           make -C lang/c
           make -C lang/asm
-          cargo build --release --manifest-path lang/rust/Cargo.toml
 
       - name: Upload binary
         uses: actions/upload-artifact@v4
@@ -66,20 +65,49 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract embedded main.cpp from installer.sh
+      - name: Diff all embedded sources against the repository
         run: |
-          sed -n "/^cat > main.cpp << 'CPPEOF'\$/,/^CPPEOF\$/p" installer.sh \
-            | sed '1d;$d' > /tmp/embedded-main.cpp
-          wc -l /tmp/embedded-main.cpp
+          check() {
+            marker="$1"; path="$2"
+            sed -n "/^cat > .*<< '$marker'\$/,/^$marker\$/p" installer.sh \
+              | sed '1d;$d' > "/tmp/embed-$marker"
+            if diff -u "$path" "/tmp/embed-$marker" > "/tmp/embed-$marker.diff"; then
+              echo "::notice::$path is in sync with installer.sh ($marker)"
+            else
+              echo "::error::$path diverged from installer.sh ($marker)"
+              cat "/tmp/embed-$marker.diff"
+              exit 1
+            fi
+          }
+          check CPPEOF src/main.cpp
+          check RTOML lang/rust/Cargo.toml
+          check RUSTLIB lang/rust/src/lib.rs
+          check RUSTARGS lang/rust/src/args.rs
+          check RUSTMAIN lang/rust/src/main.rs
 
-      - name: Diff embedded source against src/main.cpp
+  rust:
+    name: Rust (format, clippy, test, build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: cargo fmt --check
+        run: cargo fmt --manifest-path lang/rust/Cargo.toml --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --manifest-path lang/rust/Cargo.toml --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --manifest-path lang/rust/Cargo.toml
+
+      - name: cargo build (release)
+        run: cargo build --manifest-path lang/rust/Cargo.toml --release
+
+      - name: Smoke test (list / help)
         run: |
-          if diff -u src/main.cpp /tmp/embedded-main.cpp; then
-            echo "::notice::installer.sh embedded source is in sync with src/main.cpp"
-          else
-            echo "::error::The main.cpp embedded in installer.sh diverged from src/main.cpp — keep them in sync"
-            exit 1
-          fi
+          ./lang/rust/target/release/cw-netup --help
+          ./lang/rust/target/release/cw-netup --list --json
 
   lint:
     name: Shell lint

@@ -233,27 +233,542 @@ panic_logger: panic_logger.c
 clean: ; rm -f panic_logger
 CMK
 
-# ── Rust net raiser stub ──
-inf "Creating Rust stub..."
+# ── Rust network module (cw-netup) ──
+inf "Creating Rust network module..."
 mkdir -p "$LANGDIR/rust/src"
 cat > "$LANGDIR/rust/Cargo.toml" << 'RTOML'
 [package]
 name = "cw-netup"
 version = "0.0.3"
 edition = "2021"
+rust-version = "1.75"
+description = "Cyber-Watchdog network raiser: bring interfaces up, request DHCP, verify connectivity"
+license = "GPL-3.0-only"
+repository = "https://github.com/Atimenka/cyber-watchdog"
+keywords = ["network", "monitoring", "dhcp", "sysadmin"]
+categories = ["command-line-utilities", "network-programming"]
+
+[lib]
+name = "cw_netup"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cw-netup"
+path = "src/main.rs"
 RTOML
-cat > "$LANGDIR/rust/src/main.rs" << 'RUSTMAIN'
-//! CW Network Raiser α0.0.3 — IN DEVELOPMENT
+cat > "$LANGDIR/rust/src/lib.rs" << 'RUSTLIB'
+//! Cyber-Watchdog network raiser (cw-netup) — core logic.
+//!
+//! Brings up network interfaces and verifies connectivity, mirroring the
+//! C++ `NetUp` module of the main watchdog binary:
+//!
+//! 1. enumerate non-loopback interfaces from `/sys/class/net`
+//! 2. `ip link set <iface> up` for each of them
+//! 3. request a DHCP lease via the first available client
+//!    (`dhclient`, then `dhcpcd`)
+//! 4. fall back to `networkctl up` / `nmcli networking on`
+//! 5. verify reachability with a single ICMP ping
+
+pub mod args;
+
+use std::fs;
+use std::io;
 use std::process::Command;
-fn main() {
-    println!("[CW-NET] α0.0.3 — stub");
-    let _ = Command::new("ip").args(["link","set","eth0","up"]).status();
-    let _ = Command::new("dhclient").args(["-1","-q","eth0"]).status();
-    let ok = Command::new("ping").args(["-c1","-W3","8.8.8.8"]).status()
-        .map(|s|s.success()).unwrap_or(false);
-    println!("[CW-NET] {}", if ok {"UP"} else {"FAIL"});
+
+/// Default ping target used for the connectivity check.
+pub const DEFAULT_HOST: &str = "8.8.8.8";
+
+/// DHCP clients tried in order when requesting a lease.
+pub const DHCP_CLIENTS: &[&str] = &["dhclient", "dhcpcd"];
+
+/// Outcome of raising a single interface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IfaceResult {
+    /// Interface name, e.g. `eth0`.
+    pub name: String,
+    /// `ip link set <name> up` exited successfully.
+    pub raised: bool,
+    /// DHCP client that granted a lease, if any.
+    pub dhcp: Option<String>,
+}
+
+/// Aggregated result of one raise run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// Whether the final connectivity check passed.
+    pub online: bool,
+    /// Host used for the connectivity check.
+    pub host: String,
+    /// Per-interface outcomes, in processing order.
+    pub interfaces: Vec<IfaceResult>,
+    /// Whether the last-resort network managers were invoked.
+    pub fallback_used: bool,
+}
+
+/// Run an external command quietly.
+///
+/// `Ok(true)` = ran and exited 0, `Ok(false)` = ran but failed,
+/// `Err` = the program could not be spawned at all (not installed).
+pub fn run_quiet(program: &str, args: &[&str]) -> Result<bool, io::Error> {
+    match Command::new(program).args(args).output() {
+        Ok(out) => Ok(out.status.success()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Keep names that are not loopback and sort them for determinism.
+pub fn filter_lo(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = names.into_iter().filter(|n| n != "lo").collect();
+    out.sort();
+    out
+}
+
+/// Enumerate candidate interfaces from `/sys/class/net`.
+///
+/// Falls back to `["eth0"]` when the directory is unreadable or empty,
+/// matching the C++ `NetUp` behaviour.
+pub fn list_interfaces() -> Vec<String> {
+    let names = match fs::read_dir("/sys/class/net") {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<String>>(),
+        Err(_) => Vec::new(),
+    };
+    let found = filter_lo(names);
+    if found.is_empty() {
+        vec!["eth0".to_string()]
+    } else {
+        found
+    }
+}
+
+/// Pick the first DHCP client from `DHCP_CLIENTS` that `has` reports
+/// as available.
+pub fn select_dhcp_client(has: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    DHCP_CLIENTS.iter().copied().find(|c| has(c))
+}
+
+/// Raise one interface: `ip link set <name> up`.
+pub fn raise_interface(name: &str) -> bool {
+    run_quiet("ip", &["link", "set", name, "up"]).unwrap_or(false)
+}
+
+/// Request a DHCP lease for `name`.
+///
+/// Returns the client name on success. A client that exists but fails
+/// its one-shot attempt is not retried; a client that is missing is
+/// skipped in favour of the next one.
+pub fn request_dhcp(name: &str) -> Option<String> {
+    for client in DHCP_CLIENTS.iter().copied() {
+        match run_quiet(client, &["-1", "-q", name]) {
+            Ok(true) => return Some(client.to_string()),
+            Ok(false) => return None,
+            Err(_) => continue,
+        }
+    }
+    None
+}
+
+/// Last-resort network managers, mirroring the C++ fallbacks.
+pub fn try_fallbacks() -> bool {
+    if run_quiet("networkctl", &["up", "eth0"]).unwrap_or(false) {
+        return true;
+    }
+    run_quiet("nmcli", &["networking", "on"]).unwrap_or(false)
+}
+
+/// One-shot ICMP reachability check.
+pub fn check_online(host: &str, timeout_secs: u32) -> bool {
+    let timeout = timeout_secs.to_string();
+    let args: &[&str] = &["-c", "1", "-W", timeout.as_str(), host];
+    run_quiet("ping", args).unwrap_or(false)
+}
+
+/// Raise the given interfaces and verify connectivity.
+pub fn run(ifaces: &[String], host: &str, timeout_secs: u32, use_dhcp: bool) -> Report {
+    let mut results: Vec<IfaceResult> = Vec::new();
+    for name in ifaces {
+        let raised = raise_interface(name);
+        let dhcp = if use_dhcp { request_dhcp(name) } else { None };
+        results.push(IfaceResult { name: name.clone(), raised, dhcp });
+        if check_online(host, timeout_secs) {
+            return Report {
+                online: true,
+                host: host.to_string(),
+                interfaces: results,
+                fallback_used: false,
+            };
+        }
+    }
+    let fallback_used = try_fallbacks();
+    let online = check_online(host, timeout_secs);
+    Report { online, host: host.to_string(), interfaces: results, fallback_used }
+}
+
+/// Escape a string for inclusion in a JSON string literal.
+pub fn json_escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// JSON array of interface names.
+pub fn to_json_list(names: &[String]) -> String {
+    let items: Vec<String> = names.iter().map(|n| format!("\"{}\"", json_escape(n))).collect();
+    format!("[{}]", items.join(","))
+}
+
+impl Report {
+    /// Human-readable summary.
+    pub fn to_text(&self) -> String {
+        let mut s = String::new();
+        for i in &self.interfaces {
+            let dhcp = i.dhcp.as_deref().unwrap_or("-");
+            let raised = if i.raised { "y" } else { "n" };
+            s.push_str(&format!("  {i.name}: raised={raised} dhcp={dhcp}\n"));
+        }
+        if self.fallback_used {
+            s.push_str("  fallback: networkctl/nmcli\n");
+        }
+        s.push_str(&format!("  host: {self.host}\n"));
+        let state = if self.online { "ONLINE" } else { "OFFLINE" };
+        s.push_str(&format!("  {state}\n"));
+        s
+    }
+
+    /// Minimal machine-readable form (no external JSON dependency).
+    pub fn to_json(&self) -> String {
+        let mut s = String::from("{");
+        s.push_str(&format!("\"online\":{self.online},"));
+        s.push_str(&format!("\"host\":\"{}\",", json_escape(&self.host)));
+        s.push_str("\"interfaces\":[");
+        for (idx, i) in self.interfaces.iter().enumerate() {
+            if idx > 0 {
+                s.push(',');
+            }
+            let dhcp = match &i.dhcp {
+                Some(d) => format!("\"{}\"", json_escape(d)),
+                None => "null".to_string(),
+            };
+            s.push_str(&format!(
+                "{{\"name\":\"{}\",\"raised\":{},\"dhcp\":{}}}",
+                json_escape(&i.name),
+                i.raised,
+                dhcp
+            ));
+        }
+        s.push_str("],\"fallback\":");
+        s.push_str(&self.fallback_used.to_string());
+        s.push('}');
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn iface(name: &str, raised: bool, dhcp: &str) -> IfaceResult {
+        IfaceResult {
+            name: name.to_string(),
+            raised,
+            dhcp: if dhcp.is_empty() { None } else { Some(dhcp.to_string()) },
+        }
+    }
+
+    #[test]
+    fn filter_removes_loopback_and_sorts() {
+        let names = vec!["wlan0".to_string(), "lo".to_string(), "eth0".to_string()];
+        assert_eq!(filter_lo(names), vec!["eth0", "wlan0"]);
+    }
+
+    #[test]
+    fn filter_on_empty_is_empty() {
+        assert_eq!(filter_lo(Vec::<String>::new()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn dhcp_prefers_first_available_client() {
+        let has = |c: &str| c == "dhclient";
+        assert_eq!(select_dhcp_client(&has), Some("dhclient"));
+    }
+
+    #[test]
+    fn dhcp_falls_back_to_second_client() {
+        let has = |c: &str| c == "dhcpcd";
+        assert_eq!(select_dhcp_client(&has), Some("dhcpcd"));
+    }
+
+    #[test]
+    fn dhcp_none_available() {
+        let has = |_: &str| false;
+        assert_eq!(select_dhcp_client(&has), None);
+    }
+
+    #[test]
+    fn report_text_shows_state() {
+        let r = Report {
+            online: true,
+            host: "8.8.8.8".to_string(),
+            fallback_used: false,
+            interfaces: vec![iface("eth0", true, "dhclient")],
+        };
+        let t = r.to_text();
+        assert!(t.contains("eth0: raised=y dhcp=dhclient"));
+        assert!(t.contains("host: 8.8.8.8"));
+        assert!(t.contains("ONLINE"));
+    }
+
+    #[test]
+    fn report_text_shows_offline_and_fallback() {
+        let r = Report {
+            online: false,
+            host: "1.1.1.1".to_string(),
+            fallback_used: true,
+            interfaces: vec![iface("eth0", false, "")],
+        };
+        let t = r.to_text();
+        assert!(t.contains("eth0: raised=n dhcp=-"));
+        assert!(t.contains("fallback: networkctl/nmcli"));
+        assert!(t.contains("OFFLINE"));
+    }
+
+    #[test]
+    fn report_json_escapes_names() {
+        let r = Report {
+            online: false,
+            host: "1.1.1.1".to_string(),
+            fallback_used: true,
+            interfaces: vec![iface("a\"b", false, "")],
+        };
+        let j = r.to_json();
+        assert!(j.contains("\"name\":\"a\\\"b\""));
+        assert!(j.contains("\"dhcp\":null"));
+        assert!(j.contains("\"fallback\":true"));
+        assert!(j.contains("\"online\":false"));
+    }
+
+    #[test]
+    fn json_escape_handles_controls() {
+        assert_eq!(json_escape("a\nb\tc"), "a\\nb\\tc");
+        assert_eq!(json_escape("q\\u"), "q\\\\u");
+    }
+
+    #[test]
+    fn json_list_is_compact() {
+        let names = vec!["eth0".to_string(), "wlan0".to_string()];
+        assert_eq!(to_json_list(&names), "[\"eth0\",\"wlan0\"]");
+    }
+}
+RUSTLIB
+cat > "$LANGDIR/rust/src/args.rs" << 'RUSTARGS'
+//! Dependency-free command-line parsing for cw-netup.
+
+use crate::DEFAULT_HOST;
+
+/// Parsed command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Args {
+    /// Print the interface list and exit.
+    pub list: bool,
+    /// Explicit interfaces to raise (empty = autodetect).
+    pub ifaces: Vec<String>,
+    /// Connectivity check target.
+    pub host: String,
+    /// Ping timeout in seconds.
+    pub timeout_secs: u32,
+    /// Skip DHCP requests (raise links only).
+    pub no_dhcp: bool,
+    /// Emit machine-readable report.
+    pub json: bool,
+    /// Show help.
+    pub help: bool,
+}
+
+impl Default for Args {
+    fn default() -> Self {
+        Args {
+            list: false,
+            ifaces: Vec::new(),
+            host: DEFAULT_HOST.to_string(),
+            timeout_secs: 3,
+            no_dhcp: false,
+            json: false,
+            help: false,
+        }
+    }
+}
+
+impl Args {
+    /// Parse raw arguments (program name must not be included).
+    pub fn parse(raw: &[String]) -> Result<Args, String> {
+        let mut a = Args::default();
+        let mut i = 0;
+        while i < raw.len() {
+            let arg = raw[i].as_str();
+            i += 1;
+            match arg {
+                "-h" | "--help" => a.help = true,
+                "-l" | "--list" => a.list = true,
+                "-n" | "--no-dhcp" => a.no_dhcp = true,
+                "--json" => a.json = true,
+                "--host" => {
+                    if i >= raw.len() {
+                        return Err("--host requires a value".to_string());
+                    }
+                    a.host = raw[i].clone();
+                    i += 1;
+                }
+                "--timeout" => {
+                    if i >= raw.len() {
+                        return Err("--timeout requires a value".to_string());
+                    }
+                    let v = raw[i].clone();
+                    a.timeout_secs = v
+                        .parse()
+                        .map_err(|_| format!("invalid --timeout: {v}"))?;
+                    i += 1;
+                }
+                s if s.len() > 1 && s.starts_with('-') => {
+                    return Err(format!("unknown option: {s}"));
+                }
+                s => a.ifaces.push(s.to_string()),
+            }
+        }
+        Ok(a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Args;
+
+    fn parse(items: &[&str]) -> Result<Args, String> {
+        let raw: Vec<String> = items.iter().map(|s| s.to_string()).collect();
+        Args::parse(&raw)
+    }
+
+    #[test]
+    fn defaults_apply() {
+        let a = parse(&[]).unwrap();
+        assert!(!a.list && !a.json && !a.no_dhcp && !a.help);
+        assert_eq!(a.host, "8.8.8.8");
+        assert_eq!(a.timeout_secs, 3);
+        assert!(a.ifaces.is_empty());
+    }
+
+    #[test]
+    fn parses_full_combo() {
+        let a = parse(&["-l", "--json", "-n", "--host", "1.1.1.1", "--timeout", "5", "eth0"])
+            .unwrap();
+        assert!(a.list && a.json && a.no_dhcp);
+        assert_eq!(a.host, "1.1.1.1");
+        assert_eq!(a.timeout_secs, 5);
+        assert_eq!(a.ifaces, vec!["eth0".to_string()]);
+    }
+
+    #[test]
+    fn accepts_multiple_ifaces() {
+        let a = parse(&["eth0", "wlan0"]).unwrap();
+        assert_eq!(a.ifaces, vec!["eth0".to_string(), "wlan0".to_string()]);
+    }
+
+    #[test]
+    fn missing_value_fails() {
+        assert!(parse(&["--host"]).is_err());
+        assert!(parse(&["--timeout"]).is_err());
+    }
+
+    #[test]
+    fn invalid_timeout_fails() {
+        assert!(parse(&["--timeout", "abc"]).is_err());
+    }
+
+    #[test]
+    fn unknown_option_fails() {
+        assert!(parse(&["--wat"]).is_err());
+    }
+}
+RUSTARGS
+cat > "$LANGDIR/rust/src/main.rs" << 'RUSTMAIN'
+//! cw-netup — Cyber-Watchdog network raiser (CLI front-end).
+//!
+//! Brings up network interfaces, requests DHCP leases and verifies
+//! connectivity. All logic lives in the `cw_netup` library so it can be
+//! unit tested without a real network.
+
+use std::process::ExitCode;
+
+use cw_netup::args::Args;
+use cw_netup::{list_interfaces, run, to_json_list};
+
+const HELP: &str = "cw-netup — Cyber-Watchdog network raiser
+
+Usage: cw-netup [OPTIONS] [IFACE...]
+
+Options:
+  -l, --list        list interfaces and exit
+  -n, --no-dhcp     raise links only, skip DHCP requests
+      --host HOST   connectivity check target (default 8.8.8.8)
+      --timeout N   ping timeout in seconds (default 3)
+      --json        machine-readable report
+  -h, --help        show this help
+
+Exit codes: 0 = online, 1 = offline, 2 = usage error
+";
+
+fn main() -> ExitCode {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let args = match Args::parse(&raw) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("cw-netup: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if args.help {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+
+    let ifaces = if args.ifaces.is_empty() { list_interfaces() } else { args.ifaces.clone() };
+
+    if args.list {
+        if args.json {
+            println!("{}", to_json_list(&ifaces));
+        } else {
+            for name in &ifaces {
+                println!("{name}");
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let report = run(&ifaces, &args.host, args.timeout_secs, !args.no_dhcp);
+    if args.json {
+        println!("{}", report.to_json());
+    } else {
+        print!("{}", report.to_text());
+    }
+    if report.online {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
 }
 RUSTMAIN
+ok "Rust module (cw-netup)"
 ok "Multi-language modules"
 
 # ═══════════════════════════════════════════════════════════════
@@ -1832,6 +2347,15 @@ if [ -f heartbeat ]; then
     cp -f heartbeat "$BINDIR/"; ok "heartbeat → $BINDIR/";
 else
     wrn "ASM heartbeat skipped (nasm N/A)"
+fi
+
+inf "Building Rust module..."
+if command -v cargo >/dev/null 2>&1; then
+    (cd "$LANGDIR/rust" && cargo build --release --quiet 2>/dev/null) && {
+        cp -f target/release/cw-netup "$BINDIR/"; ok "cw-netup → $BINDIR/";
+    } || wrn "cw-netup build failed (cargo present)"
+else
+    wrn "cw-netup skipped (cargo N/A)"
 fi
 
 cd /tmp
