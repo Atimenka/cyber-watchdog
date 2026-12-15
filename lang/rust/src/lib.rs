@@ -173,9 +173,7 @@ impl Report {
             let raised = if i.raised { "y" } else { "n" };
             s.push_str(&format!("  {i.name}: raised={raised} dhcp={dhcp}\n"));
         }
-        if self.fallback_used {
-            s.push_str("  fallback: networkctl/nmcli\n");
-        }
+        if self.fallback_used { s.push_str("  fallback: networkctl/nmcli\n"); }
         s.push_str(&format!("  host: {self.host}\n"));
         let state = if self.online { "ONLINE" } else { "OFFLINE" };
         s.push_str(&format!("  {state}\n"));
@@ -184,30 +182,28 @@ impl Report {
 
     /// Minimal machine-readable form (no external JSON dependency).
     pub fn to_json(&self) -> String {
-        let mut s = String::from("{");
-        s.push_str(&format!("\"online\":{self.online},"));
-        s.push_str(&format!("\"host\":\"{}\",", json_escape(&self.host)));
-        s.push_str("\"interfaces\":[");
-        for (idx, i) in self.interfaces.iter().enumerate() {
-            if idx > 0 {
-                s.push(',');
-            }
-            let dhcp = match &i.dhcp {
-                Some(d) => format!("\"{}\"", json_escape(d)),
-                None => "null".to_string(),
-            };
-            s.push_str(&format!(
-                "{{\"name\":\"{}\",\"raised\":{},\"dhcp\":{}}}",
-                json_escape(&i.name),
-                i.raised,
-                dhcp
-            ));
-        }
+        let list: Vec<String> = self.interfaces.iter().map(iface_json).collect();
+        let mut s = String::new();
+        s.push_str("{\"online\":");
+        s.push_str(&self.online.to_string());
+        s.push_str(",\"host\":\"");
+        s.push_str(&json_escape(&self.host));
+        s.push_str("\",\"interfaces\":[");
+        s.push_str(&list.join(","));
         s.push_str("],\"fallback\":");
         s.push_str(&self.fallback_used.to_string());
         s.push('}');
         s
     }
+}
+
+/// Single interface entry for `Report::to_json`.
+fn iface_json(i: &IfaceResult) -> String {
+    let dhcp = match &i.dhcp {
+        Some(d) => format!("\"{}\"", json_escape(d)),
+        None => "null".to_string(),
+    };
+    format!("{{\"name\":\"{}\",\"raised\":{},\"dhcp\":{}}}", json_escape(&i.name), i.raised, dhcp)
 }
 
 #[cfg(test)]
