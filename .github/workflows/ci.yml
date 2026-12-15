@@ -92,13 +92,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Diagnostics: step output is reported as chunked ::error annotations
+      # (readable via the check-run annotations API).
       - name: cargo fmt --check
         run: |
           set +e
           cargo fmt --manifest-path lang/rust/Cargo.toml --all -- --check > /tmp/step.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            { echo '```diff'; cat /tmp/step.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            python3 - <<'PY'
+            data = open('/tmp/step.log', encoding='utf-8', errors='replace').read()
+            for n, i in enumerate(range(0, len(data), 3000)):
+                msg = data[i:i + 3000].replace('\n', '\\n')
+                print(f'::error title=fmt-diff-chunk{n}::{msg}')
+            PY
             exit $rc
           fi
 
@@ -108,7 +115,12 @@ jobs:
           cargo clippy --manifest-path lang/rust/Cargo.toml --all-targets -- -D warnings > /tmp/step.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            { echo '```'; cat /tmp/step.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            python3 - <<'PY'
+            data = open('/tmp/step.log', encoding='utf-8', errors='replace').read()
+            for n, i in enumerate(range(0, len(data), 3000)):
+                msg = data[i:i + 3000].replace('\n', '\\n')
+                print(f'::error title=clippy-chunk{n}::{msg}')
+            PY
             exit $rc
           fi
 
@@ -118,7 +130,12 @@ jobs:
           cargo test --manifest-path lang/rust/Cargo.toml > /tmp/step.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            { echo '```'; cat /tmp/step.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            python3 - <<'PY'
+            data = open('/tmp/step.log', encoding='utf-8', errors='replace').read()
+            for n, i in enumerate(range(0, len(data), 3000)):
+                msg = data[i:i + 3000].replace('\n', '\\n')
+                print(f'::error title=test-chunk{n}::{msg}')
+            PY
             exit $rc
           fi
 
@@ -128,7 +145,12 @@ jobs:
           cargo build --manifest-path lang/rust/Cargo.toml --release > /tmp/step.log 2>&1
           rc=$?
           if [ $rc -ne 0 ]; then
-            { echo '```'; cat /tmp/step.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            python3 - <<'PY'
+            data = open('/tmp/step.log', encoding='utf-8', errors='replace').read()
+            for n, i in enumerate(range(0, len(data), 3000)):
+                msg = data[i:i + 3000].replace('\n', '\\n')
+                print(f'::error title=build-chunk{n}::{msg}')
+            PY
             exit $rc
           fi
 
@@ -139,7 +161,12 @@ jobs:
           rc1=$?
           ./lang/rust/target/release/cw-netup --list --json >> /tmp/step.log 2>&1
           rc=$?
-          { cat /tmp/step.log; } >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          data = open('/tmp/step.log', encoding='utf-8', errors='replace').read()
+          for n, i in enumerate(range(0, len(data), 3000)):
+              msg = data[i:i + 3000].replace('\n', '\\n')
+              print(f'::group title=smoke-output-chunk{n}::{msg}\n::endgroup::')
+          PY
           if [ $rc1 -ne 0 ] || [ $rc -ne 0 ]; then
             exit $rc
           fi
