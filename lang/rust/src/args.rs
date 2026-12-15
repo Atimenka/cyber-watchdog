@@ -49,12 +49,16 @@ impl Args {
                 "-n" | "--no-dhcp" => a.no_dhcp = true,
                 "--json" => a.json = true,
                 "--host" => {
-                    if i >= raw.len() { return Err("--host requires a value".to_string()); }
+                    if i >= raw.len() {
+                        return Err("--host requires a value".to_string());
+                    }
                     a.host = raw[i].clone();
                     i += 1;
                 }
                 "--timeout" => {
-                    if i >= raw.len() { return Err("--timeout requires a value".to_string()); }
+                    if i >= raw.len() {
+                        return Err("--timeout requires a value".to_string());
+                    }
                     let v = raw[i].clone();
                     a.timeout_secs = v.parse().map_err(|_| format!("invalid --timeout: {v}"))?;
                     i += 1;
@@ -89,8 +93,17 @@ mod tests {
 
     #[test]
     fn parses_full_combo() {
-        let a = parse(&["-l", "--json", "-n", "--host", "1.1.1.1", "--timeout", "5", "eth0"])
-            .unwrap();
+        let a = parse(&[
+            "-l",
+            "--json",
+            "-n",
+            "--host",
+            "1.1.1.1",
+            "--timeout",
+            "5",
+            "eth0",
+        ])
+        .unwrap();
         assert!(a.list && a.json && a.no_dhcp);
         assert_eq!(a.host, "1.1.1.1");
         assert_eq!(a.timeout_secs, 5);

@@ -336,7 +336,11 @@ pub fn list_interfaces() -> Vec<String> {
         Err(_) => Vec::new(),
     };
     let found = filter_lo(names);
-    if found.is_empty() { vec!["eth0".to_string()] } else { found }
+    if found.is_empty() {
+        vec!["eth0".to_string()]
+    } else {
+        found
+    }
 }
 
 /// Pick the first DHCP client from `DHCP_CLIENTS` that `has` reports
@@ -368,7 +372,9 @@ pub fn request_dhcp(name: &str) -> Option<String> {
 
 /// Last-resort network managers, mirroring the C++ fallbacks.
 pub fn try_fallbacks() -> bool {
-    if run_quiet("networkctl", &["up", "eth0"]).unwrap_or(false) { return true; }
+    if run_quiet("networkctl", &["up", "eth0"]).unwrap_or(false) {
+        return true;
+    }
     run_quiet("nmcli", &["networking", "on"]).unwrap_or(false)
 }
 
@@ -385,7 +391,11 @@ pub fn run(ifaces: &[String], host: &str, timeout_secs: u32, use_dhcp: bool) -> 
     for name in ifaces {
         let raised = raise_interface(name);
         let dhcp = if use_dhcp { request_dhcp(name) } else { None };
-        results.push(IfaceResult { name: name.clone(), raised, dhcp });
+        results.push(IfaceResult {
+            name: name.clone(),
+            raised,
+            dhcp,
+        });
         if check_online(host, timeout_secs) {
             return Report {
                 online: true,
@@ -397,7 +407,12 @@ pub fn run(ifaces: &[String], host: &str, timeout_secs: u32, use_dhcp: bool) -> 
     }
     let fallback_used = try_fallbacks();
     let online = check_online(host, timeout_secs);
-    Report { online, host: host.to_string(), interfaces: results, fallback_used }
+    Report {
+        online,
+        host: host.to_string(),
+        interfaces: results,
+        fallback_used,
+    }
 }
 
 /// Escape a string for inclusion in a JSON string literal.
@@ -419,7 +434,10 @@ pub fn json_escape(s: &str) -> String {
 
 /// JSON array of interface names.
 pub fn to_json_list(names: &[String]) -> String {
-    let items: Vec<String> = names.iter().map(|n| format!("\"{}\"", json_escape(n))).collect();
+    let items: Vec<String> = names
+        .iter()
+        .map(|n| format!("\"{}\"", json_escape(n)))
+        .collect();
     format!("[{}]", items.join(","))
 }
 
@@ -432,7 +450,9 @@ impl Report {
             let raised = if i.raised { "y" } else { "n" };
             s.push_str(&format!("  {i.name}: raised={raised} dhcp={dhcp}\n"));
         }
-        if self.fallback_used { s.push_str("  fallback: networkctl/nmcli\n"); }
+        if self.fallback_used {
+            s.push_str("  fallback: networkctl/nmcli\n");
+        }
         s.push_str(&format!("  host: {self.host}\n"));
         let state = if self.online { "ONLINE" } else { "OFFLINE" };
         s.push_str(&format!("  {state}\n"));
@@ -462,7 +482,12 @@ fn iface_json(i: &IfaceResult) -> String {
         Some(d) => format!("\"{}\"", json_escape(d)),
         None => "null".to_string(),
     };
-    format!("{{\"name\":\"{}\",\"raised\":{},\"dhcp\":{}}}", json_escape(&i.name), i.raised, dhcp)
+    format!(
+        "{{\"name\":\"{}\",\"raised\":{},\"dhcp\":{}}}",
+        json_escape(&i.name),
+        i.raised,
+        dhcp
+    )
 }
 
 #[cfg(test)]
@@ -473,7 +498,11 @@ mod tests {
         IfaceResult {
             name: name.to_string(),
             raised,
-            dhcp: if dhcp.is_empty() { None } else { Some(dhcp.to_string()) },
+            dhcp: if dhcp.is_empty() {
+                None
+            } else {
+                Some(dhcp.to_string())
+            },
         }
     }
 
@@ -614,12 +643,16 @@ impl Args {
                 "-n" | "--no-dhcp" => a.no_dhcp = true,
                 "--json" => a.json = true,
                 "--host" => {
-                    if i >= raw.len() { return Err("--host requires a value".to_string()); }
+                    if i >= raw.len() {
+                        return Err("--host requires a value".to_string());
+                    }
                     a.host = raw[i].clone();
                     i += 1;
                 }
                 "--timeout" => {
-                    if i >= raw.len() { return Err("--timeout requires a value".to_string()); }
+                    if i >= raw.len() {
+                        return Err("--timeout requires a value".to_string());
+                    }
                     let v = raw[i].clone();
                     a.timeout_secs = v.parse().map_err(|_| format!("invalid --timeout: {v}"))?;
                     i += 1;
@@ -654,8 +687,17 @@ mod tests {
 
     #[test]
     fn parses_full_combo() {
-        let a = parse(&["-l", "--json", "-n", "--host", "1.1.1.1", "--timeout", "5", "eth0"])
-            .unwrap();
+        let a = parse(&[
+            "-l",
+            "--json",
+            "-n",
+            "--host",
+            "1.1.1.1",
+            "--timeout",
+            "5",
+            "eth0",
+        ])
+        .unwrap();
         assert!(a.list && a.json && a.no_dhcp);
         assert_eq!(a.host, "1.1.1.1");
         assert_eq!(a.timeout_secs, 5);
@@ -726,20 +768,34 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let ifaces = if args.ifaces.is_empty() { list_interfaces() } else { args.ifaces.clone() };
+    let ifaces = if args.ifaces.is_empty() {
+        list_interfaces()
+    } else {
+        args.ifaces.clone()
+    };
 
     if args.list {
         if args.json {
             println!("{}", to_json_list(&ifaces));
         } else {
-            for name in &ifaces { println!("{name}"); }
+            for name in &ifaces {
+                println!("{name}");
+            }
         }
         return ExitCode::SUCCESS;
     }
 
     let report = run(&ifaces, &args.host, args.timeout_secs, !args.no_dhcp);
-    if args.json { println!("{}", report.to_json()); } else { print!("{}", report.to_text()); }
-    if report.online { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    if args.json {
+        println!("{}", report.to_json());
+    } else {
+        print!("{}", report.to_text());
+    }
+    if report.online {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
 }
 RUSTMAIN
 ok "Rust module (cw-netup)"

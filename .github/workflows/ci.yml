@@ -97,6 +97,7 @@ jobs:
       - name: Ensure rustfmt and clippy
         run: |
           rustup component add rustfmt clippy
+          echo "::notice title=toolchain::$(rustc --version)"
           rustc --version
           cargo --version
 

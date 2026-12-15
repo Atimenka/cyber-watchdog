@@ -38,18 +38,32 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let ifaces = if args.ifaces.is_empty() { list_interfaces() } else { args.ifaces.clone() };
+    let ifaces = if args.ifaces.is_empty() {
+        list_interfaces()
+    } else {
+        args.ifaces.clone()
+    };
 
     if args.list {
         if args.json {
             println!("{}", to_json_list(&ifaces));
         } else {
-            for name in &ifaces { println!("{name}"); }
+            for name in &ifaces {
+                println!("{name}");
+            }
         }
         return ExitCode::SUCCESS;
     }
 
     let report = run(&ifaces, &args.host, args.timeout_secs, !args.no_dhcp);
-    if args.json { println!("{}", report.to_json()); } else { print!("{}", report.to_text()); }
-    if report.online { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    if args.json {
+        println!("{}", report.to_json());
+    } else {
+        print!("{}", report.to_text());
+    }
+    if report.online {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
 }
