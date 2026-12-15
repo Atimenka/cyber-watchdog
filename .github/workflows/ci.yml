@@ -92,12 +92,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Explicit toolchain: runner images vary in whether rustfmt/clippy
-      # are preinstalled, so never rely on the image defaults.
-      - name: Install toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: [rustfmt, clippy]
+      # Runner images vary in whether rustfmt/clippy are preinstalled,
+      # so install the components explicitly (no third-party action refs).
+      - name: Ensure rustfmt and clippy
+        run: |
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
 
       # Diagnostics: step output is reported as chunked ::error annotations
       # (readable via the check-run annotations API).
