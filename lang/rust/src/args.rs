@@ -49,20 +49,14 @@ impl Args {
                 "-n" | "--no-dhcp" => a.no_dhcp = true,
                 "--json" => a.json = true,
                 "--host" => {
-                    if i >= raw.len() {
-                        return Err("--host requires a value".to_string());
-                    }
+                    if i >= raw.len() { return Err("--host requires a value".to_string()); }
                     a.host = raw[i].clone();
                     i += 1;
                 }
                 "--timeout" => {
-                    if i >= raw.len() {
-                        return Err("--timeout requires a value".to_string());
-                    }
+                    if i >= raw.len() { return Err("--timeout requires a value".to_string()); }
                     let v = raw[i].clone();
-                    a.timeout_secs = v
-                        .parse()
-                        .map_err(|_| format!("invalid --timeout: {v}"))?;
+                    a.timeout_secs = v.parse().map_err(|_| format!("invalid --timeout: {v}"))?;
                     i += 1;
                 }
                 s if s.len() > 1 && s.starts_with('-') => {

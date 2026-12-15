@@ -77,11 +77,7 @@ pub fn list_interfaces() -> Vec<String> {
         Err(_) => Vec::new(),
     };
     let found = filter_lo(names);
-    if found.is_empty() {
-        vec!["eth0".to_string()]
-    } else {
-        found
-    }
+    if found.is_empty() { vec!["eth0".to_string()] } else { found }
 }
 
 /// Pick the first DHCP client from `DHCP_CLIENTS` that `has` reports
@@ -113,9 +109,7 @@ pub fn request_dhcp(name: &str) -> Option<String> {
 
 /// Last-resort network managers, mirroring the C++ fallbacks.
 pub fn try_fallbacks() -> bool {
-    if run_quiet("networkctl", &["up", "eth0"]).unwrap_or(false) {
-        return true;
-    }
+    if run_quiet("networkctl", &["up", "eth0"]).unwrap_or(false) { return true; }
     run_quiet("nmcli", &["networking", "on"]).unwrap_or(false)
 }
 

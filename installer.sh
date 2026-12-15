@@ -336,11 +336,7 @@ pub fn list_interfaces() -> Vec<String> {
         Err(_) => Vec::new(),
     };
     let found = filter_lo(names);
-    if found.is_empty() {
-        vec!["eth0".to_string()]
-    } else {
-        found
-    }
+    if found.is_empty() { vec!["eth0".to_string()] } else { found }
 }
 
 /// Pick the first DHCP client from `DHCP_CLIENTS` that `has` reports
@@ -372,9 +368,7 @@ pub fn request_dhcp(name: &str) -> Option<String> {
 
 /// Last-resort network managers, mirroring the C++ fallbacks.
 pub fn try_fallbacks() -> bool {
-    if run_quiet("networkctl", &["up", "eth0"]).unwrap_or(false) {
-        return true;
-    }
+    if run_quiet("networkctl", &["up", "eth0"]).unwrap_or(false) { return true; }
     run_quiet("nmcli", &["networking", "on"]).unwrap_or(false)
 }
 
@@ -624,20 +618,14 @@ impl Args {
                 "-n" | "--no-dhcp" => a.no_dhcp = true,
                 "--json" => a.json = true,
                 "--host" => {
-                    if i >= raw.len() {
-                        return Err("--host requires a value".to_string());
-                    }
+                    if i >= raw.len() { return Err("--host requires a value".to_string()); }
                     a.host = raw[i].clone();
                     i += 1;
                 }
                 "--timeout" => {
-                    if i >= raw.len() {
-                        return Err("--timeout requires a value".to_string());
-                    }
+                    if i >= raw.len() { return Err("--timeout requires a value".to_string()); }
                     let v = raw[i].clone();
-                    a.timeout_secs = v
-                        .parse()
-                        .map_err(|_| format!("invalid --timeout: {v}"))?;
+                    a.timeout_secs = v.parse().map_err(|_| format!("invalid --timeout: {v}"))?;
                     i += 1;
                 }
                 s if s.len() > 1 && s.starts_with('-') => {
@@ -748,24 +736,14 @@ fn main() -> ExitCode {
         if args.json {
             println!("{}", to_json_list(&ifaces));
         } else {
-            for name in &ifaces {
-                println!("{name}");
-            }
+            for name in &ifaces { println!("{name}"); }
         }
         return ExitCode::SUCCESS;
     }
 
     let report = run(&ifaces, &args.host, args.timeout_secs, !args.no_dhcp);
-    if args.json {
-        println!("{}", report.to_json());
-    } else {
-        print!("{}", report.to_text());
-    }
-    if report.online {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    }
+    if args.json { println!("{}", report.to_json()); } else { print!("{}", report.to_text()); }
+    if report.online { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 RUSTMAIN
 ok "Rust module (cw-netup)"
