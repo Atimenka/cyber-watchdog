@@ -189,7 +189,10 @@ impl Report {
         for i in &self.interfaces {
             let dhcp = i.dhcp.as_deref().unwrap_or("-");
             let raised = if i.raised { "y" } else { "n" };
-            s.push_str(&format!("  {name}: raised={raised} dhcp={dhcp}\n", name = i.name));
+            s.push_str(&format!(
+                "  {name}: raised={raised} dhcp={dhcp}\n",
+                name = i.name
+            ));
         }
         if self.fallback_used {
             s.push_str("  fallback: networkctl/nmcli\n");
