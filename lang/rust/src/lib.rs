@@ -189,12 +189,12 @@ impl Report {
         for i in &self.interfaces {
             let dhcp = i.dhcp.as_deref().unwrap_or("-");
             let raised = if i.raised { "y" } else { "n" };
-            s.push_str(&format!("  {i.name}: raised={raised} dhcp={dhcp}\n"));
+            s.push_str(&format!("  {name}: raised={raised} dhcp={dhcp}\n", name = i.name));
         }
         if self.fallback_used {
             s.push_str("  fallback: networkctl/nmcli\n");
         }
-        s.push_str(&format!("  host: {self.host}\n"));
+        s.push_str(&format!("  host: {host}\n", host = self.host));
         let state = if self.online { "ONLINE" } else { "OFFLINE" };
         s.push_str(&format!("  {state}\n"));
         s
